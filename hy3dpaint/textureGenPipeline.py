@@ -12,13 +12,14 @@
 # fine-tuning enabling code and other elements of the foregoing made publicly available
 # by Tencent in accordance with TENCENT HUNYUAN COMMUNITY LICENSE AGREEMENT.
 
+# Modified by tallerdeldiablo: stability fixes.
 import os
+from pathlib import Path
 import torch
 import copy
 import trimesh
 import numpy as np
 from PIL import Image
-from typing import List
 from DifferentiableRenderer.MeshRender import MeshRender
 from utils.simplify_mesh_utils import remesh_mesh
 from utils.multiview_utils import multiviewDiffusionNet
@@ -26,23 +27,18 @@ from utils.pipeline_utils import ViewProcessor
 from utils.image_super_utils import imageSuperNet
 from utils.uvwrap_utils import mesh_uv_wrap
 from DifferentiableRenderer.mesh_utils import convert_obj_to_glb
-import warnings
-
-warnings.filterwarnings("ignore")
-from diffusers.utils import logging as diffusers_logging
-
-diffusers_logging.set_verbosity(50)
 
 
 class Hunyuan3DPaintConfig:
-    def __init__(self, max_num_view, resolution):
+    def __init__(self, max_num_view=6, resolution=512):
         self.device = "cuda"
 
-        self.multiview_cfg_path = "hy3dpaint/cfgs/hunyuan-paint-pbr.yaml"
+        root = Path(__file__).resolve().parent
+        self.multiview_cfg_path = str(root / "cfgs/hunyuan-paint-pbr.yaml")
         self.custom_pipeline = "hunyuanpaintpbr"
         self.multiview_pretrained_path = "tencent/Hunyuan3D-2.1"
         self.dino_ckpt_path = "facebook/dinov2-giant"
-        self.realesrgan_ckpt_path = "ckpt/RealESRGAN_x4plus.pth"
+        self.realesrgan_ckpt_path = str(root / "ckpt/RealESRGAN_x4plus.pth")
 
         self.raster_mode = "cr"
         self.bake_mode = "back_sample"
@@ -92,15 +88,21 @@ class Hunyuan3DPaintPipeline:
     @torch.no_grad()
     def __call__(self, mesh_path=None, image_path=None, output_mesh_path=None, use_remesh=True, save_glb=True):
         """Generate texture for 3D mesh using multiview diffusion"""
-        # Ensure image_prompt is a list
-        if isinstance(image_path, str):
-            image_prompt = Image.open(image_path)
-        elif isinstance(image_path, Image.Image):
-            image_prompt = image_path
-        if not isinstance(image_prompt, List):
-            image_prompt = [image_prompt]
-        else:
-            image_prompt = image_path
+        # Normalize image inputs and close files immediately after reading.
+        inputs = image_path if isinstance(image_path, (list, tuple)) else [image_path]
+        if not inputs or any(item is None for item in inputs):
+            raise ValueError("At least one input image is required.")
+        image_prompt = []
+        for item in inputs:
+            if isinstance(item, (str, os.PathLike)):
+                with Image.open(item) as image:
+                    image_prompt.append(image.copy())
+            elif isinstance(item, Image.Image):
+                image_prompt.append(item)
+            else:
+                raise TypeError("Images must be paths or PIL images.")
+        if mesh_path is None or not os.path.isfile(mesh_path):
+            raise ValueError("A valid mesh file is required.")
 
         # Process mesh
         path = os.path.dirname(mesh_path)
@@ -157,12 +159,14 @@ class Hunyuan3DPaintPipeline:
         enhance_images["albedo"] = copy.deepcopy(multiviews_pbr["albedo"])
         enhance_images["mr"] = copy.deepcopy(multiviews_pbr["mr"])
 
+        if len(enhance_images["albedo"]) != len(enhance_images["mr"]) or len(enhance_images["albedo"]) != len(selected_camera_elevs):
+            raise ValueError("Generated texture views do not match selected cameras.")
         for i in range(len(enhance_images["albedo"])):
             enhance_images["albedo"][i] = self.models["super_model"](enhance_images["albedo"][i])
             enhance_images["mr"][i] = self.models["super_model"](enhance_images["mr"][i])
 
         ###########  Bake  ##########
-        for i in range(len(enhance_images)):
+        for i in range(len(enhance_images["albedo"])):
             enhance_images["albedo"][i] = enhance_images["albedo"][i].resize(
                 (self.config.render_size, self.config.render_size)
             )
