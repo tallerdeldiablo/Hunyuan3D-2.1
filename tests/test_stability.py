@@ -40,7 +40,7 @@ class StabilityTests(unittest.TestCase):
         tree = parse("hy3dpaint/textureGenPipeline.py")
         cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "Hunyuan3DPaintPipeline")
         fn = next(n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name == "__call__")
-        loop = next(n for n in fn.body if isinstance(n, ast.For) and ".resize(" in ast.unparse(n))
+        loop = next(n for n in fn.body if isinstance(n, ast.For) and ".resize(" in ast.unparse(n) and "enhance_images" in ast.unparse(n))
         class Image:
             def resize(self, size):
                 return size
