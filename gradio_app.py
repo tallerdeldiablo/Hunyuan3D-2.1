@@ -14,9 +14,12 @@
 
 # Apply torchvision compatibility fix before other imports
 
+# Modified by tallerdeldiablo: stability fixes.
 import sys
-sys.path.insert(0, './hy3dshape')
-sys.path.insert(0, './hy3dpaint')
+from pathlib import Path
+PROJECT_ROOT = Path(__file__).resolve().parent
+sys.path.insert(0, str(PROJECT_ROOT / 'hy3dshape'))
+sys.path.insert(0, str(PROJECT_ROOT / 'hy3dpaint'))
 
 
 try:
@@ -34,7 +37,6 @@ import shutil
 import subprocess
 import time
 from glob import glob
-from pathlib import Path
 
 import gradio as gr
 import torch
@@ -49,7 +51,7 @@ from hy3dshape.utils import logger
 from hy3dpaint.convert_utils import create_glb_with_pbr_materials
 
 
-MAX_SEED = 1e7
+MAX_SEED = 10_000_000
 ENV = "Local" # "Huggingface"
 if ENV == 'Huggingface':
     """
@@ -94,7 +96,7 @@ def get_example_img_list():
         list[str]: Sorted list of file paths to example PNG images.
     """
     print('Loading example img list ...')
-    return sorted(glob('./assets/example_images/**/*.png', recursive=True))
+    return sorted(glob(str(PROJECT_ROOT / 'assets/example_images/**/*.png'), recursive=True))
 
 
 def get_example_txt_list():
@@ -107,10 +109,8 @@ def get_example_txt_list():
         list[str]: List of example text prompts.
     """
     print('Loading example txt list ...')
-    txt_list = list()
-    for line in open('./assets/example_prompts.txt', encoding='utf-8'):
-        txt_list.append(line.strip())
-    return txt_list
+    with (PROJECT_ROOT / 'assets/example_prompts.txt').open(encoding='utf-8') as source:
+        return [line.strip() for line in source]
 
 
 def gen_save_folder(max_size=200):
@@ -172,6 +172,11 @@ def quick_convert_with_obj2gltf(obj_path: str, glb_path: str) -> bool:
         'roughness': obj_path.replace('.obj', '_roughness.jpg')
         }
     create_glb_with_pbr_materials(obj_path, textures, glb_path)
+    with open(glb_path, 'rb') as result:
+        header = result.read(12)
+    if len(header) != 12 or header[:4] != b'glTF' or int.from_bytes(header[4:8], 'little') != 2 or int.from_bytes(header[8:12], 'little') != os.path.getsize(glb_path):
+        raise ValueError(f'Invalid GLB export: {glb_path}')
+    return True
             
 
 
@@ -797,9 +802,7 @@ if __name__ == '__main__':
 
             from hy3dpaint.textureGenPipeline import Hunyuan3DPaintPipeline, Hunyuan3DPaintConfig
             conf = Hunyuan3DPaintConfig(max_num_view=8, resolution=768)
-            conf.realesrgan_ckpt_path = "hy3dpaint/ckpt/RealESRGAN_x4plus.pth"
-            conf.multiview_cfg_path = "hy3dpaint/cfgs/hunyuan-paint-pbr.yaml"
-            conf.custom_pipeline = "hy3dpaint/hunyuanpaintpbr"
+            conf.custom_pipeline = str(PROJECT_ROOT / "hy3dpaint/hunyuanpaintpbr")
             tex_pipeline = Hunyuan3DPaintPipeline(conf)
         
             # Not help much, ignore for now.
@@ -856,7 +859,7 @@ if __name__ == '__main__':
     static_dir = Path(SAVE_DIR).absolute()
     static_dir.mkdir(parents=True, exist_ok=True)
     app.mount("/static", StaticFiles(directory=static_dir, html=True), name="static")
-    shutil.copytree('./assets/env_maps', os.path.join(static_dir, 'env_maps'), dirs_exist_ok=True)
+    shutil.copytree(PROJECT_ROOT / 'assets/env_maps', os.path.join(static_dir, 'env_maps'), dirs_exist_ok=True)
 
     if args.low_vram_mode:
         torch.cuda.empty_cache()
